@@ -1,0 +1,67 @@
+const express = require("express");
+const cors = require("cors");
+const mongoose = require("mongoose");
+const Booking = require("./models/Booking");
+require("dotenv").config();
+
+const app = express();
+
+const PORT = process.env.PORT || 3000;
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+
+// MongoDB connection
+mongoose.connect(process.env.MONGODB_URI)
+    .then(() => {
+        console.log("MongoDB Connected Successfully!");
+    })
+    .catch((error) => {
+        console.log("MongoDB Connection Failed:");
+        console.log(error.message);
+    });
+
+// Home route
+app.get("/", (req, res) => {
+    res.send("Preeti Studio Backend is Running!");
+});
+// Booking API
+app.post("/api/bookings", async (req, res) => {
+
+    try {
+
+        const newBooking = new Booking({
+            name: req.body.name,
+            phone: req.body.phone,
+            eventType: req.body.eventType,
+            date: req.body.date,
+            location: req.body.location,
+            service: req.body.service,
+            message: req.body.message
+        });
+
+        await newBooking.save();
+
+        console.log("New booking saved to MongoDB!");
+
+        res.json({
+            success: true,
+            message: "Booking saved successfully!"
+        });
+
+    } catch (error) {
+
+        console.log("Booking save failed:");
+        console.log(error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Booking save failed."
+        });
+    }
+});
+// Server start
+app.listen(PORT, () => {
+    console.log(`Server is running at http://localhost:${PORT}`);
+});
