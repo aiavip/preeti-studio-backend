@@ -26,9 +26,9 @@ mongoose.connect(process.env.MONGODB_URI)
 app.get("/", (req, res) => {
     res.send("Preeti Studio Backend is Running!");
 });
+
 // Booking API
 app.post("/api/bookings", async (req, res) => {
-
     try {
 
         const newBooking = new Booking({
@@ -61,6 +61,54 @@ app.post("/api/bookings", async (req, res) => {
         });
     }
 });
+
+// Admin authentication middleware
+function adminAuth(req, res, next) {
+
+    const adminPassword = req.headers["x-admin-password"];
+
+    if (!adminPassword) {
+        return res.status(401).json({
+            success: false,
+            message: "Admin password required."
+        });
+    }
+
+    if (adminPassword !== process.env.ADMIN_PASSWORD) {
+        return res.status(403).json({
+            success: false,
+            message: "Invalid admin password."
+        });
+    }
+
+    next();
+}
+
+// Admin bookings API
+app.get("/api/admin/bookings", adminAuth, async (req, res) => {
+
+    try {
+
+        const bookings = await Booking.find()
+            .sort({ createdAt: -1 });
+
+        res.json({
+            success: true,
+            bookings: bookings
+        });
+
+    } catch (error) {
+
+        console.log("Admin booking fetch failed:");
+        console.log(error.message);
+
+        res.status(500).json({
+            success: false,
+            message: "Failed to fetch bookings."
+        });
+    }
+});
+
 // Server start
 app.listen(PORT, () => {
     console.log(`Server is running at http://localhost:${PORT}`);
