@@ -12,6 +12,13 @@ const bookingSchema = new mongoose.Schema(
             required: true
         },
 
+        requestId: {
+            type: String,
+            required: false,
+            unique: true,
+            sparse: true
+        },
+
         eventType: {
             type: String,
             required: true

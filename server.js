@@ -31,9 +31,17 @@ app.get("/", (req, res) => {
 app.post("/api/bookings", async (req, res) => {
     try {
 
+        if (!req.body.requestId) {
+            return res.status(400).json({
+                success: false,
+                message: "Request ID required."
+            });
+        }
+
         const newBooking = new Booking({
             name: req.body.name,
             phone: req.body.phone,
+            requestId: req.body.requestId,
             eventType: req.body.eventType,
             date: req.body.date,
             location: req.body.location,
@@ -51,6 +59,17 @@ app.post("/api/bookings", async (req, res) => {
         });
 
     } catch (error) {
+
+        // Duplicate request ID
+        if (error.code === 11000) {
+
+            console.log("Duplicate booking request blocked.");
+
+            return res.json({
+                success: true,
+                message: "Booking request already received."
+            });
+        }
 
         console.log("Booking save failed:");
         console.log(error.message);
