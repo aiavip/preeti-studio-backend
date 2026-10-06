@@ -109,7 +109,7 @@ async function sendWhatsAppNotification(booking) {
 
         // Correct Meta WhatsApp Cloud API URL
         const metaUrl =
-            `https://graph.facebook.com/v23.0/${phoneNumberId}/messages`;
+            `https://graph.facebook.com/v25.0/${phoneNumberId}/messages`;
 
         const response = await axios.post(
 
