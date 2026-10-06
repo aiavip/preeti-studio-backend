@@ -12,7 +12,11 @@ const PORT = process.env.PORT || 3000;
 app.use(cors());
 app.use(express.json());
 
-// MongoDB connection
+
+// ===============================
+// MongoDB Connection
+// ===============================
+
 mongoose.connect(process.env.MONGODB_URI)
     .then(() => {
         console.log("MongoDB Connected Successfully!");
@@ -22,113 +26,343 @@ mongoose.connect(process.env.MONGODB_URI)
         console.log(error.message);
     });
 
-// Home route
+
+// ===============================
+// Home Route
+// ===============================
+
 app.get("/", (req, res) => {
     res.send("Preeti Studio Backend is Running!");
 });
 
+
+// ===============================
+// WhatsApp Webhook Verification
+// ===============================
+
+app.get("/webhook", (req, res) => {
+
+    const mode = req.query["hub.mode"];
+    const token = req.query["hub.verify_token"];
+    const challenge = req.query["hub.challenge"];
+
+    if (
+        mode === "subscribe" &&
+        token === process.env.WHATSAPP_VERIFY_TOKEN
+    ) {
+
+        console.log("WhatsApp Webhook Verified!");
+
+        return res.status(200).send(challenge);
+
+    }
+
+    console.log("WhatsApp Webhook Verification Failed.");
+
+    res.sendStatus(403);
+});
+
+
+// ===============================
+// WhatsApp Webhook
+// ===============================
+
+app.post("/webhook", (req, res) => {
+
+    console.log("WhatsApp Webhook Received:");
+
+    console.log(JSON.stringify(req.body, null, 2));
+
+    res.sendStatus(200);
+});
+
+
+// ===============================
+// Send WhatsApp Notification (Updated)
+// ===============================
+// ===============================
+// Send WhatsApp Notification (Axios Stable Version)
+// ===============================
+async function sendWhatsAppNotification(booking) {
+    try {
+        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+        const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+        const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
+
+        if (!phoneNumberId || !accessToken || !adminPhone) {
+            console.log("WhatsApp environment variables are missing.");
+            return;
+        }
+
+        // Axios request framework setup
+        const axios = require('axios'); 
+        const metaUrl = `https://facebook.com{phoneNumberId}/messages`;
+
+        const response = await axios.post(
+            metaUrl,
+            {
+                messaging_product: "whatsapp",
+                to: adminPhone,
+                type: "template",
+                template: {
+                    name: "new_booking_alert", // Aapka approved template name
+                    language: { code: "en_US" },
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: booking.name || "N/A" },       // {{1}}
+                                { type: "text", text: booking.phone || "N/A" },      // {{2}}
+                                { type: "text", text: booking.eventType || "N/A" },  // {{3}}
+                                { type: "text", text: booking.date || "N/A" },       // {{4}}
+                                { type: "text", text: booking.location || "N/A" },   // {{5}}
+                                { type: "text", text: booking.service || "N/A" }     // {{6}}
+                            ]
+                        }
+                    ]
+                }
+            },
+            {
+                headers: {
+                    "Authorization": `Bearer ${accessToken}`,
+                    "Content-Type": "application/json"
+                }
+            }
+        );
+
+        console.log("WhatsApp full client notification sent successfully!", response.data);
+
+    } catch (error) {
+        console.log("WhatsApp notification error:");
+        if (error.response) {
+            // Agar Meta ke server ne koi specific error bheja hai (Jaise Invalid Token/ID)
+            console.log("Meta API Response Error Data:", JSON.stringify(error.response.data, null, 2));
+        } else {
+            // Network failure ya render issue
+            console.log(error.message);
+        }
+    }
+}
+
+
+
+
+// ===============================
 // Booking API
+// ===============================
+
 app.post("/api/bookings", async (req, res) => {
+
     try {
 
         if (!req.body.requestId) {
+
             return res.status(400).json({
                 success: false,
                 message: "Request ID required."
             });
+
         }
 
+
         const newBooking = new Booking({
+
             name: req.body.name,
+
             phone: req.body.phone,
+
             requestId: req.body.requestId,
+
             eventType: req.body.eventType,
+
             date: req.body.date,
+
             location: req.body.location,
+
             service: req.body.service,
+
             message: req.body.message
+
         });
+
 
         await newBooking.save();
 
-        console.log("New booking saved to MongoDB!");
+
+        console.log(
+            "New booking saved to MongoDB!"
+        );
+
+
+        // Send WhatsApp notification
+        await sendWhatsAppNotification(
+            newBooking
+        );
+
 
         res.json({
+
             success: true,
-            message: "Booking saved successfully!"
+
+            message:
+                "Booking saved successfully!"
+
         });
 
+
     } catch (error) {
+
 
         // Duplicate request ID
         if (error.code === 11000) {
 
-            console.log("Duplicate booking request blocked.");
+            console.log(
+                "Duplicate booking request blocked."
+            );
+
 
             return res.json({
+
                 success: true,
-                message: "Booking request already received."
+
+                message:
+                    "Booking request already received."
+
             });
+
         }
 
-        console.log("Booking save failed:");
-        console.log(error.message);
+
+        console.log(
+            "Booking save failed:"
+        );
+
+        console.log(
+            error.message
+        );
+
 
         res.status(500).json({
+
             success: false,
-            message: "Booking save failed."
+
+            message:
+                "Booking save failed."
+
         });
+
     }
+
 });
 
-// Admin authentication middleware
+
+// ===============================
+// Admin Authentication
+// ===============================
+
 function adminAuth(req, res, next) {
 
-    const adminPassword = req.headers["x-admin-password"];
+    const adminPassword =
+        req.headers["x-admin-password"];
+
 
     if (!adminPassword) {
+
         return res.status(401).json({
+
             success: false,
-            message: "Admin password required."
+
+            message:
+                "Admin password required."
+
         });
+
     }
 
-    if (adminPassword !== process.env.ADMIN_PASSWORD) {
+
+    if (
+        adminPassword !==
+        process.env.ADMIN_PASSWORD
+    ) {
+
         return res.status(403).json({
+
             success: false,
-            message: "Invalid admin password."
+
+            message:
+                "Invalid admin password."
+
         });
+
     }
+
 
     next();
+
 }
 
-// Admin bookings API
-app.get("/api/admin/bookings", adminAuth, async (req, res) => {
 
-    try {
+// ===============================
+// Admin Bookings API
+// ===============================
 
-        const bookings = await Booking.find()
-            .sort({ createdAt: -1 });
+app.get(
+    "/api/admin/bookings",
+    adminAuth,
+    async (req, res) => {
 
-        res.json({
-            success: true,
-            bookings: bookings
-        });
+        try {
 
-    } catch (error) {
+            const bookings =
+                await Booking.find()
+                    .sort({
+                        createdAt: -1
+                    });
 
-        console.log("Admin booking fetch failed:");
-        console.log(error.message);
 
-        res.status(500).json({
-            success: false,
-            message: "Failed to fetch bookings."
-        });
+            res.json({
+
+                success: true,
+
+                bookings:
+                    bookings
+
+            });
+
+        } catch (error) {
+
+            console.log(
+                "Admin booking fetch failed:"
+            );
+
+            console.log(
+                error.message
+            );
+
+
+            res.status(500).json({
+
+                success: false,
+
+                message:
+                    "Failed to fetch bookings."
+
+            });
+
+        }
+
     }
-});
+);
 
-// Server start
+
+// ===============================
+// Server Start
+// ===============================
+
 app.listen(PORT, () => {
-    console.log(`Server is running at http://localhost:${PORT}`);
+
+    console.log(
+        `Server is running at http://localhost:${PORT}`
+    );
+
 });
