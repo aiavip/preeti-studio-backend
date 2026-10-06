@@ -80,98 +80,70 @@ app.post("/webhook", (req, res) => {
 // ===============================
 // Send WhatsApp Notification (Updated)
 // ===============================
+// ===============================
+// Send WhatsApp Notification (Axios Stable Version)
+// ===============================
 async function sendWhatsAppNotification(booking) {
-
     try {
-
         const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
         const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
         const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
 
-        if (
-            !phoneNumberId ||
-            !accessToken ||
-            !adminPhone
-        ) {
-
-            console.log(
-                "WhatsApp environment variables are missing."
-            );
-
+        if (!phoneNumberId || !accessToken || !adminPhone) {
+            console.log("WhatsApp environment variables are missing.");
             return;
-
         }
 
-        // Version ko v25.0 kar diya hai
-        const response = await fetch(
-            `https://facebook.com{phoneNumberId}/messages`,
-            {
-                method: "POST",
+        // Axios request framework setup
+        const axios = require('axios'); 
+        const metaUrl = `https://facebook.com{phoneNumberId}/messages`;
 
+        const response = await axios.post(
+            metaUrl,
+            {
+                messaging_product: "whatsapp",
+                to: adminPhone,
+                type: "template",
+                template: {
+                    name: "new_booking_alert", // Aapka approved template name
+                    language: { code: "en_US" },
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: booking.name || "N/A" },       // {{1}}
+                                { type: "text", text: booking.phone || "N/A" },      // {{2}}
+                                { type: "text", text: booking.eventType || "N/A" },  // {{3}}
+                                { type: "text", text: booking.date || "N/A" },       // {{4}}
+                                { type: "text", text: booking.location || "N/A" },   // {{5}}
+                                { type: "text", text: booking.service || "N/A" }     // {{6}}
+                            ]
+                        }
+                    ]
+                }
+            },
+            {
                 headers: {
                     "Authorization": `Bearer ${accessToken}`,
                     "Content-Type": "application/json"
-                },
-
-                body: JSON.stringify({
-                    messaging_product: "whatsapp",
-
-                    to: adminPhone,
-
-                    type: "template",
-
-                    template: {
-                        name: "new_booking_alert", // Aapka naya template name
-                        language: { code: "en_US" },
-                        components: [
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: booking.name || "N/A" },       // {{1}} -> Name
-                                    { type: "text", text: booking.phone || "N/A" },      // {{2}} -> Phone
-                                    { type: "text", text: booking.eventType || "N/A" },  // {{3}} -> Event Type
-                                    { type: "text", text: booking.date || "N/A" },       // {{4}} -> Date
-                                    { type: "text", text: booking.location || "N/A" },   // {{5}} -> Location
-                                    { type: "text", text: booking.service || "N/A" }     // {{6}} -> Service
-                                ]
-                            }
-                        ]
-                    }
-                })
+                }
             }
         );
 
-
-        const data = await response.json();
-
-        if (!response.ok) {
-
-            console.log(
-                "WhatsApp notification failed:"
-            );
-
-            console.log(data);
-
-            return;
-
-        }
-
-        console.log(
-            "WhatsApp notification sent successfully!"
-        );
-
-        console.log(data);
+        console.log("WhatsApp full client notification sent successfully!", response.data);
 
     } catch (error) {
-
-        console.log(
-            "WhatsApp notification error:"
-        );
-
-        console.log(error.message);
-
+        console.log("WhatsApp notification error:");
+        if (error.response) {
+            // Agar Meta ke server ne koi specific error bheja hai (Jaise Invalid Token/ID)
+            console.log("Meta API Response Error Data:", JSON.stringify(error.response.data, null, 2));
+        } else {
+            // Network failure ya render issue
+            console.log(error.message);
+        }
     }
 }
+
 
 
 
