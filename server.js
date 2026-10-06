@@ -96,7 +96,8 @@ async function sendWhatsAppNotification(booking) {
 
         // Axios request framework setup
         const axios = require('axios'); 
-        const metaUrl = const metaUrl = "https://facebook.com" + phoneNumberId + "/messages";
+        const metaUrl = `https://facebook.com{1293264917212750}/messages`;
+
 
 
         const response = await axios.post(
