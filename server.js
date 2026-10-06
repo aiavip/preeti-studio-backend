@@ -83,22 +83,26 @@ app.post("/webhook", (req, res) => {
 // ===============================
 // Send WhatsApp Notification (Axios Stable Version)
 // ===============================
+// ===============================
+// Send WhatsApp Notification (Exact Fixed URL)
+// ===============================
 async function sendWhatsAppNotification(booking) {
+
     try {
-        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+        const phoneNumberId = "1293264917212750"; // Aapki live phone ID direct set kar di hai
         const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
         const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
 
-        if (!phoneNumberId || !accessToken || !adminPhone) {
+        if (!accessToken || !adminPhone) {
             console.log("WhatsApp environment variables are missing.");
             return;
         }
 
-        // Axios request framework setup
         const axios = require('axios'); 
-        const metaUrl = `https://facebook.com{1293264917212750}/messages`;
-
-
+        
+        // Is URL me koi bracket nahi hai, yeh bilkul safe aur clean address hai
+        const metaUrl = "https://facebook.com" + phoneNumberId + "/messages";
 
         const response = await axios.post(
             metaUrl,
@@ -113,12 +117,12 @@ async function sendWhatsAppNotification(booking) {
                         {
                             type: "body",
                             parameters: [
-                                { type: "text", text: booking.name || "N/A" },       // {{1}}
-                                { type: "text", text: booking.phone || "N/A" },      // {{2}}
-                                { type: "text", text: booking.eventType || "N/A" },  // {{3}}
-                                { type: "text", text: booking.date || "N/A" },       // {{4}}
-                                { type: "text", text: booking.location || "N/A" },   // {{5}}
-                                { type: "text", text: booking.service || "N/A" }     // {{6}}
+                                { type: "text", text: booking.name || "N/A" },       // {{1}} -> Name
+                                { type: "text", text: booking.phone || "N/A" },      // {{2}} -> Phone
+                                { type: "text", text: booking.eventType || "N/A" },  // {{3}} -> Event Type
+                                { type: "text", text: booking.date || "N/A" },       // {{4}} -> Date
+                                { type: "text", text: booking.location || "N/A" },   // {{5}} -> Location
+                                { type: "text", text: booking.service || "N/A" }     // {{6}} -> Service
                             ]
                         }
                     ]
@@ -137,14 +141,13 @@ async function sendWhatsAppNotification(booking) {
     } catch (error) {
         console.log("WhatsApp notification error:");
         if (error.response) {
-            // Agar Meta ke server ne koi specific error bheja hai (Jaise Invalid Token/ID)
             console.log("Meta API Response Error Data:", JSON.stringify(error.response.data, null, 2));
         } else {
-            // Network failure ya render issue
             console.log(error.message);
         }
     }
 }
+
 
 
 
