@@ -99,103 +99,34 @@ async function sendWhatsAppNotification(booking) {
         const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
 
         if (!phoneNumberId || !accessToken || !adminPhone) {
-
             console.log("WhatsApp environment variables are missing.");
-
             return;
         }
 
         const axios = require("axios");
 
-        // Correct Meta WhatsApp Cloud API URL
         const metaUrl =
             `https://graph.facebook.com/v25.0/${phoneNumberId}/messages`;
 
         const response = await axios.post(
-
             metaUrl,
-
             {
                 messaging_product: "whatsapp",
-
                 to: adminPhone,
-
-                type: "template",
-
-                template: {
-
-                    name: "new_booking_alert",
-
-                    language: {
-                        code: "en_US"
-                    },
-
-                    components: [
-
-                        {
-                            type: "body",
-
-                            parameters: [
-
-                                {
-                                    type: "text",
-                                    text: booking.name || "N/A"
-                                },
-
-                                {
-                                    type: "text",
-                                    text: booking.phone || "N/A"
-                                },
-
-                                {
-                                    type: "text",
-                                    text: booking.eventType || "N/A"
-                                },
-
-                                {
-                                    type: "text",
-                                    text: booking.date || "N/A"
-                                },
-
-                                {
-                                    type: "text",
-                                    text: booking.location || "N/A"
-                                },
-
-                                {
-                                    type: "text",
-                                    text: booking.service || "N/A"
-                                }
-
-                            ]
-
-                        }
-
-                    ]
-
+                type: "text",
+                text: {
+                    body: "Test message from Preeti Studio backend."
                 }
-
             },
-
             {
                 headers: {
-
-                    Authorization:
-                        `Bearer ${accessToken}`,
-
-                    "Content-Type":
-                        "application/json"
-
+                    Authorization: `Bearer ${accessToken}`,
+                    "Content-Type": "application/json"
                 }
-
             }
-
         );
 
-        console.log(
-            "WhatsApp notification sent successfully!"
-        );
-
+        console.log("WhatsApp notification sent successfully!");
         console.log(
             "Meta Response:",
             JSON.stringify(response.data, null, 2)
@@ -203,31 +134,17 @@ async function sendWhatsAppNotification(booking) {
 
     } catch (error) {
 
-        console.log(
-            "WhatsApp notification error:"
-        );
+        console.log("WhatsApp notification error:");
 
         if (error.response) {
-
             console.log(
                 "Meta API Response Error:",
-                JSON.stringify(
-                    error.response.data,
-                    null,
-                    2
-                )
+                JSON.stringify(error.response.data, null, 2)
             );
-
         } else {
-
-            console.log(
-                error.message
-            );
-
+            console.log(error.message);
         }
-
     }
-
 }
 
 
