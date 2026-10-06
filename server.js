@@ -78,9 +78,8 @@ app.post("/webhook", (req, res) => {
 
 
 // ===============================
-// Send WhatsApp Notification
+// Send WhatsApp Notification (Updated)
 // ===============================
-
 async function sendWhatsAppNotification(booking) {
 
     try {
@@ -103,25 +102,9 @@ async function sendWhatsAppNotification(booking) {
 
         }
 
-        const message =
-`🔔 New Booking - Preeti Studio
-
-👤 Name: ${booking.name || "N/A"}
-📞 Phone: ${booking.phone || "N/A"}
-💍 Event: ${booking.eventType || "N/A"}
-📅 Date: ${booking.date || "N/A"}
-📍 Location: ${booking.location || "N/A"}
-📸 Service: ${booking.service || "N/A"}
-
-💬 Message:
-${booking.message || "No message"}
-
-🆔 Request ID:
-${booking.requestId}`;
-
-
+        // Version ko v25.0 kar diya hai
         const response = await fetch(
-            `https://graph.facebook.com/v23.0/${phoneNumberId}/messages`,
+            `https://facebook.com{phoneNumberId}/messages`,
             {
                 method: "POST",
 
@@ -135,10 +118,24 @@ ${booking.requestId}`;
 
                     to: adminPhone,
 
-                    type: "text",
+                    type: "template",
 
-                    text: {
-                        body: message
+                    template: {
+                        name: "new_booking_alert", // Aapka naya template name
+                        language: { code: "en_US" },
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: booking.name || "N/A" },       // {{1}} -> Name
+                                    { type: "text", text: booking.phone || "N/A" },      // {{2}} -> Phone
+                                    { type: "text", text: booking.eventType || "N/A" },  // {{3}} -> Event Type
+                                    { type: "text", text: booking.date || "N/A" },       // {{4}} -> Date
+                                    { type: "text", text: booking.location || "N/A" },   // {{5}} -> Location
+                                    { type: "text", text: booking.service || "N/A" }     // {{6}} -> Service
+                                ]
+                            }
+                        ]
                     }
                 })
             }
@@ -175,6 +172,7 @@ ${booking.requestId}`;
 
     }
 }
+
 
 
 // ===============================
