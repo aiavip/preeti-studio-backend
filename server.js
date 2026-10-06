@@ -86,66 +86,148 @@ app.post("/webhook", (req, res) => {
 // ===============================
 // Send WhatsApp Notification (Exact Fixed URL)
 // ===============================
+// ===============================
+// Send WhatsApp Notification
+// ===============================
+
 async function sendWhatsAppNotification(booking) {
 
     try {
 
-        const phoneNumberId = "1293264917212750"; // Aapki live phone ID direct set kar di hai
+        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
         const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
         const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
 
-        if (!accessToken || !adminPhone) {
+        if (!phoneNumberId || !accessToken || !adminPhone) {
+
             console.log("WhatsApp environment variables are missing.");
+
             return;
         }
 
-        const axios = require('axios'); 
-        
-        // Is URL me koi bracket nahi hai, yeh bilkul safe aur clean address hai
-        const metaUrl = "https://facebook.com" + phoneNumberId + "/messages";
+        const axios = require("axios");
+
+        // Correct Meta WhatsApp Cloud API URL
+        const metaUrl =
+            `https://graph.facebook.com/v23.0/${phoneNumberId}/messages`;
 
         const response = await axios.post(
+
             metaUrl,
+
             {
                 messaging_product: "whatsapp",
+
                 to: adminPhone,
+
                 type: "template",
+
                 template: {
-                    name: "new_booking_alert", // Aapka approved template name
-                    language: { code: "en_US" },
+
+                    name: "new_booking_alert",
+
+                    language: {
+                        code: "en_US"
+                    },
+
                     components: [
+
                         {
                             type: "body",
+
                             parameters: [
-                                { type: "text", text: booking.name || "N/A" },       // {{1}} -> Name
-                                { type: "text", text: booking.phone || "N/A" },      // {{2}} -> Phone
-                                { type: "text", text: booking.eventType || "N/A" },  // {{3}} -> Event Type
-                                { type: "text", text: booking.date || "N/A" },       // {{4}} -> Date
-                                { type: "text", text: booking.location || "N/A" },   // {{5}} -> Location
-                                { type: "text", text: booking.service || "N/A" }     // {{6}} -> Service
+
+                                {
+                                    type: "text",
+                                    text: booking.name || "N/A"
+                                },
+
+                                {
+                                    type: "text",
+                                    text: booking.phone || "N/A"
+                                },
+
+                                {
+                                    type: "text",
+                                    text: booking.eventType || "N/A"
+                                },
+
+                                {
+                                    type: "text",
+                                    text: booking.date || "N/A"
+                                },
+
+                                {
+                                    type: "text",
+                                    text: booking.location || "N/A"
+                                },
+
+                                {
+                                    type: "text",
+                                    text: booking.service || "N/A"
+                                }
+
                             ]
+
                         }
+
                     ]
+
                 }
+
             },
+
             {
                 headers: {
-                    "Authorization": `Bearer ${accessToken}`,
-                    "Content-Type": "application/json"
+
+                    Authorization:
+                        `Bearer ${accessToken}`,
+
+                    "Content-Type":
+                        "application/json"
+
                 }
+
             }
+
         );
 
-        console.log("WhatsApp full client notification sent successfully!", response.data);
+        console.log(
+            "WhatsApp notification sent successfully!"
+        );
+
+        console.log(
+            "Meta Response:",
+            JSON.stringify(response.data, null, 2)
+        );
 
     } catch (error) {
-        console.log("WhatsApp notification error:");
+
+        console.log(
+            "WhatsApp notification error:"
+        );
+
         if (error.response) {
-            console.log("Meta API Response Error Data:", JSON.stringify(error.response.data, null, 2));
+
+            console.log(
+                "Meta API Response Error:",
+                JSON.stringify(
+                    error.response.data,
+                    null,
+                    2
+                )
+            );
+
         } else {
-            console.log(error.message);
+
+            console.log(
+                error.message
+            );
+
         }
+
     }
+
 }
 
 
