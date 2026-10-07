@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const mongoose = require("mongoose");
+const nodemailer = require("nodemailer");
 const Booking = require("./models/Booking");
 require("dotenv").config();
 
@@ -77,73 +78,64 @@ app.post("/webhook", (req, res) => {
 });
 
 
+
 // ===============================
-// Send WhatsApp Notification (Updated)
+// Send WhatsApp Notification
 // ===============================
+
 // ===============================
-// Send WhatsApp Notification (Axios Stable Version)
+// Gmail Notification
 // ===============================
-async function sendWhatsAppNotification(booking) {
+
+const emailTransporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS
+    }
+});
+
+async function sendBookingEmail(booking) {
+
     try {
-        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-        const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-        const adminPhone = process.env.WHATSAPP_ADMIN_PHONE;
 
-        if (!phoneNumberId || !accessToken || !adminPhone) {
-            console.log("WhatsApp environment variables are missing.");
-            return;
-        }
+        await emailTransporter.sendMail({
 
-        // Axios request framework setup
-        const axios = require('axios'); 
-        const metaUrl = `https://facebook.com{phoneNumberId}/messages`;
+            from: `"Preeti Studio" <${process.env.EMAIL_USER}>`,
 
-        const response = await axios.post(
-            metaUrl,
-            {
-                messaging_product: "whatsapp",
-                to: adminPhone,
-                type: "template",
-                template: {
-                    name: "new_booking_alert", // Aapka approved template name
-                    language: { code: "en_US" },
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: booking.name || "N/A" },       // {{1}}
-                                { type: "text", text: booking.phone || "N/A" },      // {{2}}
-                                { type: "text", text: booking.eventType || "N/A" },  // {{3}}
-                                { type: "text", text: booking.date || "N/A" },       // {{4}}
-                                { type: "text", text: booking.location || "N/A" },   // {{5}}
-                                { type: "text", text: booking.service || "N/A" }     // {{6}}
-                            ]
-                        }
-                    ]
-                }
-            },
-            {
-                headers: {
-                    "Authorization": `Bearer ${accessToken}`,
-                    "Content-Type": "application/json"
-                }
-            }
+            to: process.env.ADMIN_EMAIL,
+
+            subject: `New Booking Request - ${booking.name}`,
+
+            text: `
+New Booking Request - Preeti Studio
+
+Name: ${booking.name}
+Phone: ${booking.phone}
+Event Type: ${booking.eventType}
+Event Date: ${booking.date}
+Location: ${booking.location}
+Service: ${booking.service}
+Message: ${booking.message}
+Request ID: ${booking.requestId}
+            `
+        });
+
+        console.log(
+            "Booking email sent successfully!"
         );
 
-        console.log("WhatsApp full client notification sent successfully!", response.data);
-
     } catch (error) {
-        console.log("WhatsApp notification error:");
-        if (error.response) {
-            // Agar Meta ke server ne koi specific error bheja hai (Jaise Invalid Token/ID)
-            console.log("Meta API Response Error Data:", JSON.stringify(error.response.data, null, 2));
-        } else {
-            // Network failure ya render issue
-            console.log(error.message);
-        }
+
+        console.log(
+            "Booking email failed:"
+        );
+
+        console.log(
+            error.message
+        );
     }
 }
-
 
 
 
@@ -194,10 +186,8 @@ app.post("/api/bookings", async (req, res) => {
         );
 
 
-        // Send WhatsApp notification
-        await sendWhatsAppNotification(
-            newBooking
-        );
+        // Send Gmail notification
+        await sendBookingEmail(newBooking);
 
 
         res.json({
