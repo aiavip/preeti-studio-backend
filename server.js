@@ -1,7 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const mongoose = require("mongoose");
-const nodemailer = require("nodemailer");
+const { Resend } = require("resend");
 const Booking = require("./models/Booking");
 require("dotenv").config();
 
@@ -41,25 +41,19 @@ app.get("/", (req, res) => {
 // Gmail Notification
 // ===============================
 
-const emailTransporter = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 587,
-    secure: false,
-    requireTLS: true,
-     family: 4,
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS
-    }
-});
+// ===============================
+// Resend Email Notification
+// ===============================
+
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 async function sendBookingEmail(booking) {
 
     try {
 
-        await emailTransporter.sendMail({
+        await resend.emails.send({
 
-            from: `"Preeti Studio" <${process.env.EMAIL_USER}>`,
+            from: "Preeti Studio <booking@preetistudio.online>",
 
             to: process.env.ADMIN_EMAIL,
 
