@@ -88,76 +88,146 @@ Request ID: ${booking.requestId}
 // Booking API
 // ===============================
 
+
+/* ===============================
+   Booking API - Multiple Events
+================================ */
 app.post("/api/bookings", async (req, res) => {
-
     try {
+        const {
+            requestId,
+            bookingPerson,
+            guardian,
+            eventSide,
+            eventLocation,
+            events,
+            message
+        } = req.body;
 
-        if (!req.body.requestId) {
-
+        if (!requestId) {
             return res.status(400).json({
                 success: false,
                 message: "Request ID required."
             });
-
         }
 
+        if (
+            !bookingPerson?.name ||
+            !bookingPerson?.phone ||
+            !bookingPerson?.email ||
+            !guardian?.name ||
+            !guardian?.phone ||
+            !eventSide ||
+            !eventLocation?.trim() ||
+            !Array.isArray(events) ||
+            events.length === 0
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide all required booking details."
+            });
+        }
+
+        if (!["Bride (Girls)", "Groom (Boys)"].includes(eventSide)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid event side."
+            });
+        }
+
+        for (const event of events) {
+            if (
+                !event.type ||
+                !event.date ||
+                !event.startTime ||
+                !event.endDate ||
+                !event.endTime ||
+                !Array.isArray(event.services) ||
+                event.services.length === 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Each event needs dates, times and at least one service."
+                });
+            }
+
+            const start = new Date(`${event.date}T${event.startTime}`);
+            const end = new Date(`${event.endDate}T${event.endTime}`);
+
+            if (
+                Number.isNaN(start.getTime()) ||
+                Number.isNaN(end.getTime()) ||
+                end <= start
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Event end date/time must be after start date/time."
+                });
+            }
+        }
+
+        const firstEvent = events[0];
+        const allServices = [
+            ...new Set(events.flatMap(event => event.services))
+        ];
+
         const newBooking = new Booking({
+            requestId,
 
-            name: req.body.name,
-            phone: req.body.phone,
-            requestId: req.body.requestId,
-            eventType: req.body.eventType,
-            date: req.body.date,
-            location: req.body.location,
-            service: req.body.service,
-            message: req.body.message
+            // Legacy fields for existing Admin Panel and email
+            name: bookingPerson.name.trim(),
+            phone: bookingPerson.phone.trim(),
+            eventType: firstEvent.type,
+            date: firstEvent.date,
+            location: eventLocation.trim(),
+            service: allServices.join(", "),
+            message: message || "",
 
+            // New booking fields
+            bookingEmail: bookingPerson.email.trim(),
+            guardian: {
+                isSelf: Boolean(guardian.isSelf),
+                name: guardian.name.trim(),
+                phone: guardian.phone.trim(),
+                email: guardian.email || ""
+            },
+            eventSide,
+            eventLocation: eventLocation.trim(),
+            events
         });
 
         await newBooking.save();
 
         console.log("New booking saved to MongoDB!");
 
-        // Gmail notification
-        // Website response Gmail ka wait nahi karega
-        sendBookingEmail(newBooking);
+        sendBookingEmail(newBooking).catch(error => {
+            console.log("Booking email failed:", error.message);
+        });
 
-        res.json({
-
+        return res.status(201).json({
             success: true,
-            message: "Booking saved successfully!"
-
+            message: "Booking saved successfully!",
+            bookingId: newBooking._id
         });
 
     } catch (error) {
-
-        // Duplicate request ID
         if (error.code === 11000) {
-
-            console.log("Duplicate booking request blocked.");
-
             return res.json({
-
                 success: true,
                 message: "Booking request already received."
-
             });
-
         }
 
         console.log("Booking save failed:");
         console.log(error.message);
 
-        res.status(500).json({
-
+        return res.status(500).json({
             success: false,
             message: "Booking save failed."
-
         });
-
     }
-
 });
+
 
 
 // ===============================
@@ -239,7 +309,60 @@ app.get(
 
     }
 );
+// ===============================
+// Delete Booking API
+// ===============================
 
+app.delete(
+    "/api/admin/bookings/:id",
+    adminAuth,
+    async (req, res) => {
+
+        try {
+
+            const deletedBooking =
+                await Booking.findByIdAndDelete(
+                    req.params.id
+                );
+
+            if (!deletedBooking) {
+
+                return res.status(404).json({
+
+                    success: false,
+                    message: "Booking not found."
+
+                });
+
+            }
+
+            console.log(
+                `Booking deleted: ${deletedBooking._id}`
+            );
+
+            res.json({
+
+                success: true,
+                message: "Booking deleted successfully."
+
+            });
+
+        } catch (error) {
+
+            console.log("Booking delete failed:");
+            console.log(error.message);
+
+            res.status(500).json({
+
+                success: false,
+                message: "Failed to delete booking."
+
+            });
+
+        }
+
+    }
+);
 
 // ===============================
 // Server Start
