@@ -47,41 +47,82 @@ app.get("/", (req, res) => {
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+
 async function sendBookingEmail(booking) {
-
     try {
+        const guardian = booking.guardian || {};
+        const events = Array.isArray(booking.events) ? booking.events : [];
 
-        await resend.emails.send({
+        const eventDetails = events.map((event, index) => {
+            const services = Array.isArray(event.services) && event.services.length
+                ? event.services.join(", ")
+                : "Not provided";
 
+            return `
+EVENT ${index + 1}
+Event Type: ${event.type || "Not provided"}
+Start Date: ${event.date || "Not provided"}
+Start Time: ${event.startTime || "Not provided"}
+End Date: ${event.endDate || "Not provided"}
+End Time: ${event.endTime || "Not provided"}
+Services: ${services}
+`;
+        }).join("\n------------------------------\n");
+
+        const emailText = `
+NEW BOOKING REQUEST - PREETI STUDIO
+
+BOOKING REFERENCE
+Request ID: ${booking.requestId || "Not provided"}
+Booking Received: ${booking.createdAt
+                ? new Date(booking.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+                : "Not provided"}
+
+BOOKING PERSON
+Name: ${booking.name || "Not provided"}
+Phone: ${booking.phone || "Not provided"}
+Email: ${booking.bookingEmail || "Not provided"}
+
+GUARDIAN DETAILS
+Same as booking person: ${guardian.isSelf ? "Yes" : "No"}
+Name: ${guardian.name || "Not provided"}
+Phone: ${guardian.phone || "Not provided"}
+Email: ${guardian.email || "Not provided"}
+
+COMMON EVENT DETAILS
+Event Side: ${booking.eventSide || "Not provided"}
+Event Location: ${booking.eventLocation || booking.location || "Not provided"}
+
+ALL EVENTS
+${eventDetails || "No event details available."}
+
+ADDITIONAL MESSAGE
+${booking.message || "No message provided."}
+
+--------------------------------
+Preeti Studio
+Wedding Photography & Videography
+`;
+
+        const result = await resend.emails.send({
             from: "Preeti Studio <booking@preetistudio.online>",
-
             to: process.env.ADMIN_EMAIL,
-
-            subject: `New Booking Request - ${booking.name}`,
-
-            text: `
-New Booking Request - Preeti Studio
-
-Name: ${booking.name}
-Phone: ${booking.phone}
-Event Type: ${booking.eventType}
-Event Date: ${booking.date}
-Location: ${booking.location}
-Service: ${booking.service}
-Message: ${booking.message}
-Request ID: ${booking.requestId}
-            `
+            subject: `New Booking Request - ${booking.name || "Customer"}`,
+            text: emailText
         });
+
+        if (result?.error) {
+            throw new Error(result.error.message || "Resend email error");
+        }
 
         console.log("Booking email sent successfully!");
 
     } catch (error) {
-
         console.log("Booking email failed:");
         console.log(error.message);
-
     }
 }
+
 
 
 // ===============================
@@ -135,36 +176,51 @@ app.post("/api/bookings", async (req, res) => {
             });
         }
 
+
         for (const event of events) {
             if (
                 !event.type ||
                 !event.date ||
-                !event.startTime ||
-                !event.endDate ||
-                !event.endTime ||
                 !Array.isArray(event.services) ||
                 event.services.length === 0
             ) {
                 return res.status(400).json({
                     success: false,
-                    message: "Each event needs dates, times and at least one service."
+                    message: "Each event needs a type, date, and at least one service."
                 });
             }
 
-            const start = new Date(`${event.date}T${event.startTime}`);
-            const end = new Date(`${event.endDate}T${event.endTime}`);
+            const startTime = event.startTime || "";
+            const endDate = event.endDate || "";
+            const endTime = event.endTime || "";
 
-            if (
-                Number.isNaN(start.getTime()) ||
-                Number.isNaN(end.getTime()) ||
-                end <= start
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Event end date/time must be after start date/time."
-                });
+            // Check event duration only when all optional
+            // date/time fields have been supplied.
+
+            if (startTime && endDate && endTime) {
+                const start = new Date(`${event.date}T${startTime}`);
+                const end = new Date(`${endDate}T${endTime}`);
+
+                if (
+                    Number.isNaN(start.getTime()) ||
+                    Number.isNaN(end.getTime()) ||
+                    endDate < event.date ||
+                    (endDate === event.date && endTime <= startTime)
+                ) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "End date/time must be after start date/time."
+                    });
+                }
             }
+
+
+            // Store empty strings when optional fields are omitted.
+            event.startTime = startTime;
+            event.endDate = endDate;
+            event.endTime = endTime;
         }
+
 
         const firstEvent = events[0];
         const allServices = [
