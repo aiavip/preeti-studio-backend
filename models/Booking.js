@@ -13,20 +13,22 @@ const eventSchema = new mongoose.Schema(
             required: true
         },
 
+
         startTime: {
             type: String,
-            required: true
+            default: ""
         },
 
         endDate: {
             type: String,
-            required: true
+            default: ""
         },
 
         endTime: {
             type: String,
-            required: true
+            default: ""
         },
+
 
         services: {
             type: [String],
