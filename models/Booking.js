@@ -82,6 +82,30 @@ const bookingSchema = new mongoose.Schema(
             type: String,
             default: ""
         },
+        // customer signature start
+        // Customer signature (kept out of normal booking queries)
+signature: {
+    type: String,
+    default: "",
+    select: false
+},
+
+signatureMode: {
+    type: String,
+    enum: ["draw", "upload"],
+    default: "draw"
+},
+         // customer signature end
+// Signature consent
+        signatureConsent: {
+            type: Boolean,
+            default: false
+        },
+
+        signatureConsentAt: {
+            type: Date,
+            default: null
+        },
 
         // New booking person details
         bookingEmail: {
