@@ -11,8 +11,8 @@ const PORT = process.env.PORT || 3000;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
-
+// app.use(express.json()); replacing it by 
+app.use(express.json({ limit: "2mb" }));
 
 // ===============================
 // MongoDB Connection
@@ -136,14 +136,17 @@ Wedding Photography & Videography
 app.post("/api/bookings", async (req, res) => {
     try {
         const {
-            requestId,
-            bookingPerson,
-            guardian,
-            eventSide,
-            eventLocation,
-            events,
-            message
-        } = req.body;
+    requestId,
+    bookingPerson,
+    guardian,
+    eventSide,
+    eventLocation,
+    events,
+    message,
+    signature,
+    signatureMode,
+    signatureConsent
+} = req.body;
 
         if (!requestId) {
             return res.status(400).json({
@@ -168,6 +171,49 @@ app.post("/api/bookings", async (req, res) => {
                 message: "Please provide all required booking details."
             });
         }
+        // ===============================
+// Signature Validation start
+// ===============================
+
+const signaturePrefix = "data:image/png;base64,";
+
+if (
+    typeof signature !== "string" ||
+    !signature.startsWith(signaturePrefix) ||
+    signature.length > 1_400_000 ||
+    !["draw", "upload"].includes(signatureMode) ||
+    signatureConsent !== true
+) {
+    return res.status(400).json({
+        success: false,
+        message: "A valid signature and consent are required."
+    });
+}
+
+const signatureBuffer = Buffer.from(
+    signature.slice(signaturePrefix.length),
+    "base64"
+);
+
+const pngMagicBytes = Buffer.from([
+    0x89, 0x50, 0x4E, 0x47,
+    0x0D, 0x0A, 0x1A, 0x0A
+]);
+
+if (
+    signatureBuffer.length === 0 ||
+    signatureBuffer.length > 1024 * 1024 ||
+    !signatureBuffer.subarray(0, 8).equals(pngMagicBytes)
+) {
+    return res.status(400).json({
+        success: false,
+        message: "Invalid signature image."
+    });
+}
+ // ===============================
+// Signature Validation end
+// ===============================
+
 
         if (!["Bride (Girls)", "Groom (Boys)"].includes(eventSide)) {
             return res.status(400).json({
@@ -226,7 +272,10 @@ app.post("/api/bookings", async (req, res) => {
         const allServices = [
             ...new Set(events.flatMap(event => event.services))
         ];
-
+console.log("Backend signature received:", !!signature);
+console.log("Backend signature length:", signature?.length || 0);
+console.log("Backend signature mode:", signatureMode);
+console.log("Backend signature consent:", signatureConsent);
         const newBooking = new Booking({
             requestId,
 
@@ -238,9 +287,14 @@ app.post("/api/bookings", async (req, res) => {
             location: eventLocation.trim(),
             service: allServices.join(", "),
             message: message || "",
+            // Customer signature
+            signature: signature,
+            signatureMode: signatureMode,
+            signatureConsent: true,
+            signatureConsentAt: new Date(),
 
-            // New booking fields
-            bookingEmail: bookingPerson.email.trim(),
+// New booking fields
+bookingEmail: bookingPerson.email.trim(),
             guardian: {
                 isSelf: Boolean(guardian.isSelf),
                 name: guardian.name.trim(),
@@ -253,6 +307,10 @@ app.post("/api/bookings", async (req, res) => {
         });
 
         await newBooking.save();
+        console.log("Saved booking ID:", newBooking._id);
+console.log("Saved signature exists:", !!newBooking.signature);
+console.log("Saved signature length:", newBooking.signature?.length || 0);
+console.log("Saved signature mode:", newBooking.signatureMode);
 
         console.log("New booking saved to MongoDB!");
 
@@ -337,10 +395,11 @@ app.get(
         try {
 
             const bookings =
-                await Booking.find()
-                    .sort({
-                        createdAt: -1
-                    });
+    await Booking.find()
+        .select("+signature")
+        .sort({
+            createdAt: -1
+        });
 
             res.json({
 
