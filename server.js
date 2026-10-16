@@ -48,10 +48,24 @@ app.get("/", (req, res) => {
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 
+
 async function sendBookingEmail(booking) {
     try {
         const guardian = booking.guardian || {};
         const events = Array.isArray(booking.events) ? booking.events : [];
+
+        // Customer signature ko email attachment ke liye prepare karein
+        const signature = booking.signature || "";
+        const signatureMatch = signature.match(
+            /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/
+        );
+
+        const attachments = signatureMatch
+            ? [{
+                filename: "customer-signature.png",
+                content: signatureMatch[1],
+            }]
+            : [];
 
         const eventDetails = events.map((event, index) => {
             const services = Array.isArray(event.services) && event.services.length
@@ -96,6 +110,9 @@ Event Location: ${booking.eventLocation || booking.location || "Not provided"}
 ALL EVENTS
 ${eventDetails || "No event details available."}
 
+CUSTOMER SIGNATURE
+${signatureMatch ? "Customer signature is attached as a PNG image." : "No valid PNG signature was available."}
+
 ADDITIONAL MESSAGE
 ${booking.message || "No message provided."}
 
@@ -108,7 +125,8 @@ Wedding Photography & Videography
             from: "Preeti Studio <booking@preetistudio.online>",
             to: process.env.ADMIN_EMAIL,
             subject: `New Booking Request - ${booking.name || "Customer"}`,
-            text: emailText
+            text: emailText,
+            attachments: attachments
         });
 
         if (result?.error) {
@@ -116,6 +134,7 @@ Wedding Photography & Videography
         }
 
         console.log("Booking email sent successfully!");
+        console.log("Signature attached:", attachments.length > 0);
 
     } catch (error) {
         console.log("Booking email failed:");
