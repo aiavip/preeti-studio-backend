@@ -47,6 +47,237 @@ app.get("/", (req, res) => {
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
+// ===============================
+// EMAIL OTP VERIFICATION
+// ===============================
+
+const crypto = require("crypto");
+
+const emailOtpStore = new Map();
+const emailOtpSendLimits = new Map();
+const emailVerificationTokens = new Map();
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000;       // 10 minutes
+const OTP_RESEND_WAIT_MS = 60 * 1000;       // 60 seconds
+const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;  // 15 minutes
+const OTP_MAX_SENDS = 5;
+const OTP_MAX_ATTEMPTS = 5;
+const VERIFICATION_TOKEN_MS = 15 * 60 * 1000; // 15 minutes
+
+function normalizeEmail(email) {
+    return typeof email === "string"
+        ? email.trim().toLowerCase()
+        : "";
+}
+
+function hashOtp(email, otp) {
+    return crypto
+        .createHash("sha256")
+        .update(`${email}:${otp}`)
+        .digest("hex");
+}
+
+// SEND OTP
+app.post("/api/email-otp/send", async (req, res) => {
+    try {
+        const email = normalizeEmail(req.body.email);
+
+        if (
+            email.length > 254 ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid email address."
+            });
+        }
+
+        const now = Date.now();
+        let limit = emailOtpSendLimits.get(email);
+
+        if (!limit || now - limit.windowStartedAt >= OTP_SEND_WINDOW_MS) {
+            limit = {
+                windowStartedAt: now,
+                sendCount: 0,
+                lastSentAt: 0
+            };
+        }
+
+        if (limit.sendCount >= OTP_MAX_SENDS) {
+            return res.status(429).json({
+                success: false,
+                message: "Too many OTP requests. Please try again after 15 minutes."
+            });
+        }
+
+        if (now - limit.lastSentAt < OTP_RESEND_WAIT_MS) {
+            return res.status(429).json({
+                success: false,
+                message: "Please wait 60 seconds before requesting another OTP."
+            });
+        }
+
+        limit.sendCount++;
+        limit.lastSentAt = now;
+        emailOtpSendLimits.set(email, limit);
+
+        const otp = String(crypto.randomInt(100000, 1000000));
+
+        const result = await resend.emails.send({
+            from: "Preeti Studio <booking@preetistudio.online>",
+            to: email,
+            subject: "Your Preeti Studio Email Verification OTP",
+            text:
+                `Your Preeti Studio verification OTP is ${otp}.\n\n` +
+                "This OTP expires in 10 minutes. Do not share it with anyone.",
+            html: `
+                <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:24px;color:#222">
+                    <h2 style="color:#b68a32">Preeti Studio</h2>
+                    <p>Use the following OTP to verify your email address:</p>
+                    <div style="font-size:32px;font-weight:bold;letter-spacing:8px;padding:16px;background:#f7f3e9;text-align:center">
+                        ${otp}
+                    </div>
+                    <p>This OTP expires in <strong>10 minutes</strong>.</p>
+                    <p>If you did not request this code, you can ignore this email.</p>
+                </div>
+            `
+        });
+
+        if (result?.error) {
+            throw new Error(result.error.message || "Email delivery failed.");
+        }
+
+        // Store the OTP only after Resend accepts the email.
+        emailOtpStore.set(email, {
+            otpHash: hashOtp(email, otp),
+            expiresAt: Date.now() + OTP_EXPIRY_MS,
+            attempts: 0
+        });
+
+        // A new OTP invalidates any older verification token for this email.
+        for (const [token, data] of emailVerificationTokens) {
+            if (data.email === email) {
+                emailVerificationTokens.delete(token);
+            }
+        }
+
+        return res.json({
+            success: true,
+            message: "OTP email sent. Please check your inbox."
+        });
+
+    } catch (error) {
+        console.error("Email OTP send failed:", error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: "Could not send OTP email. Please try again later."
+        });
+    }
+});
+
+
+// VERIFY OTP
+app.post("/api/email-otp/verify", (req, res) => {
+    const email = normalizeEmail(req.body.email);
+    const otp = typeof req.body.otp === "string"
+        ? req.body.otp.trim()
+        : "";
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        !/^\d{6}$/.test(otp)) {
+        return res.status(400).json({
+            success: false,
+            message: "Enter a valid email address and 6-digit OTP."
+        });
+    }
+
+    const savedOtp = emailOtpStore.get(email);
+
+    if (!savedOtp) {
+        return res.status(400).json({
+            success: false,
+            message: "OTP not found or already used. Please request a new OTP."
+        });
+    }
+
+    if (Date.now() > savedOtp.expiresAt) {
+        emailOtpStore.delete(email);
+
+        return res.status(400).json({
+            success: false,
+            message: "OTP expired. Please request a new one."
+        });
+    }
+
+    if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
+        emailOtpStore.delete(email);
+
+        return res.status(429).json({
+            success: false,
+            message: "Too many incorrect attempts. Please request a new OTP."
+        });
+    }
+
+    if (hashOtp(email, otp) !== savedOtp.otpHash) {
+        savedOtp.attempts++;
+
+        if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
+            emailOtpStore.delete(email);
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: savedOtp.attempts >= OTP_MAX_ATTEMPTS
+                ? "Too many incorrect attempts. Please request a new OTP."
+                : `Incorrect OTP. ${OTP_MAX_ATTEMPTS - savedOtp.attempts} attempt(s) remaining.`
+        });
+    }
+
+    // OTP is single-use.
+    emailOtpStore.delete(email);
+
+    const verificationToken = crypto.randomBytes(32).toString("hex");
+
+    emailVerificationTokens.set(verificationToken, {
+        email,
+        expiresAt: Date.now() + VERIFICATION_TOKEN_MS
+    });
+
+    return res.json({
+        success: true,
+        message: "Email verified successfully.",
+        verificationToken
+    });
+});
+
+
+// Periodically remove expired OTPs and tokens from memory.
+setInterval(() => {
+    const now = Date.now();
+
+    for (const [email, data] of emailOtpStore) {
+        if (now > data.expiresAt) {
+            emailOtpStore.delete(email);
+        }
+    }
+
+    for (const [token, data] of emailVerificationTokens) {
+        if (now > data.expiresAt) {
+            emailVerificationTokens.delete(token);
+        }
+    }
+
+    for (const [email, data] of emailOtpSendLimits) {
+        if (now - data.windowStartedAt >= OTP_SEND_WINDOW_MS) {
+            emailOtpSendLimits.delete(email);
+        }
+    }
+}, 60 * 1000).unref();
+// ===============================
+// EMAIL OTP VERIFICATION end
+// ===============================
+
 
 
 async function sendBookingEmail(booking) {
@@ -164,7 +395,8 @@ app.post("/api/bookings", async (req, res) => {
     message,
     signature,
     signatureMode,
-    signatureConsent
+    signatureConsent,
+    emailVerificationToken
 } = req.body;
 
         if (!requestId) {
@@ -173,6 +405,30 @@ app.post("/api/bookings", async (req, res) => {
                 message: "Request ID required."
             });
         }
+        
+        // ===============================
+        // Email Verification Validation
+        // ===============================
+
+        const verifiedEmail = normalizeEmail(bookingPerson?.email);
+        const token = typeof emailVerificationToken === "string"
+            ? emailVerificationToken
+            : "";
+
+        const verification = emailVerificationTokens.get(token);
+
+        if (
+            !token ||
+            !verification ||
+            verification.email !== verifiedEmail ||
+            Date.now() > verification.expiresAt
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "Please verify your email before submitting the booking."
+            });
+        }
+
 
         if (
             !bookingPerson?.name ||
@@ -325,8 +581,14 @@ bookingEmail: bookingPerson.email.trim(),
             events
         });
 
+       
         await newBooking.save();
+
+        // Email verification token ko dobara use hone se roko
+        emailVerificationTokens.delete(token);
+
         console.log("Saved booking ID:", newBooking._id);
+
 console.log("Saved signature exists:", !!newBooking.signature);
 console.log("Saved signature length:", newBooking.signature?.length || 0);
 console.log("Saved signature mode:", newBooking.signatureMode);
@@ -400,6 +662,280 @@ function adminAuth(req, res, next) {
     next();
 
 }
+
+ // ===============================
+// Admin Add Booking API
+// ===============================
+
+app.post(
+"/api/admin/bookings",
+    adminAuth,
+    async (req, res) => {
+        try {
+            const {
+    requestId,
+    bookingPerson,
+    guardian,
+    eventSide,
+    eventLocation,
+    events,
+    message,
+    signature,
+    signatureMode,
+    signatureConsent,
+    emailVerificationToken
+} = req.body;
+
+// ===============================
+// Admin Booking Email Verification
+// ===============================
+
+const verifiedEmail = normalizeEmail(bookingPerson?.email);
+
+const token =
+    typeof emailVerificationToken === "string"
+        ? emailVerificationToken
+        : "";
+
+const verification = emailVerificationTokens.get(token);
+
+if (
+    !token ||
+    !verification ||
+    verification.email !== verifiedEmail ||
+    Date.now() > verification.expiresAt
+) {
+    return res.status(403).json({
+        success: false,
+        message: "Please verify the booking person's email before saving."
+    });
+}
+
+            // Basic booking validation
+            if (
+                typeof requestId !== "string" ||
+                !requestId.trim() ||
+                !bookingPerson?.name?.trim() ||
+                !bookingPerson?.phone?.trim() ||
+                !bookingPerson?.email?.trim() ||
+                !guardian?.name?.trim() ||
+                !guardian?.phone?.trim() ||
+                !eventLocation?.trim() ||
+                !Array.isArray(events) ||
+                events.length === 0
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please provide all required booking details."
+                });
+            }
+
+            if (
+                !["Bride (Girls)", "Groom (Boys)"].includes(eventSide)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid event side."
+                });
+            }
+
+            // Validate customer/guardian signature
+            const signaturePrefix = "data:image/png;base64,";
+
+            if (
+                typeof signature !== "string" ||
+                !signature.startsWith(signaturePrefix) ||
+                signature.length > 1_400_000 ||
+                !["draw", "upload"].includes(signatureMode) ||
+                signatureConsent !== true
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "A valid signature and consent are required."
+                });
+            }
+
+            const signatureBuffer = Buffer.from(
+                signature.slice(signaturePrefix.length),
+                "base64"
+            );
+
+            const pngMagicBytes = Buffer.from([
+                0x89, 0x50, 0x4E, 0x47,
+                0x0D, 0x0A, 0x1A, 0x0A
+            ]);
+
+            if (
+                signatureBuffer.length === 0 ||
+                signatureBuffer.length > 1024 * 1024 ||
+                !signatureBuffer.subarray(0, 8).equals(pngMagicBytes)
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid signature image."
+                });
+            }
+
+            // Validate and normalize event details
+            for (const event of events) {
+                if (
+                    !event ||
+                    typeof event.type !== "string" ||
+                    !event.type.trim() ||
+                    typeof event.date !== "string" ||
+                    !event.date ||
+                    !Array.isArray(event.services) ||
+                    event.services.length === 0 ||
+                    !event.services.every(
+                        service =>
+                            typeof service === "string" &&
+                            service.trim()
+                    )
+                ) {
+                    return res.status(400).json({
+                        success: false,
+                        message:
+                            "Each event needs a type, date, and at least one service."
+                    });
+                }
+
+                const startTime = event.startTime || "";
+                const endDate = event.endDate || "";
+                const endTime = event.endTime || "";
+
+                if (
+                    typeof startTime !== "string" ||
+                    typeof endDate !== "string" ||
+                    typeof endTime !== "string"
+                ) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid event date or time."
+                    });
+                }
+
+                if (startTime && endDate && endTime) {
+                    const start = new Date(
+                        `${event.date}T${startTime}`
+                    );
+
+                    const end = new Date(
+                        `${endDate}T${endTime}`
+                    );
+
+                    if (
+                        Number.isNaN(start.getTime()) ||
+                        Number.isNaN(end.getTime()) ||
+                        endDate < event.date ||
+                        (
+                            endDate === event.date &&
+                            endTime <= startTime
+                        )
+                    ) {
+                        return res.status(400).json({
+                            success: false,
+                            message:
+                                "End date/time must be after start date/time."
+                        });
+                    }
+                }
+
+                event.type = event.type.trim();
+                event.services = event.services.map(
+                    service => service.trim()
+                );
+                event.startTime = startTime;
+                event.endDate = endDate;
+                event.endTime = endTime;
+            }
+
+            // Prepare legacy fields for the existing Admin Panel
+            const firstEvent = events[0];
+
+            const allServices = [
+                ...new Set(events.flatMap(event => event.services))
+            ];
+
+            const newBooking = new Booking({
+                requestId: requestId.trim(),
+
+                name: bookingPerson.name.trim(),
+                phone: bookingPerson.phone.trim(),
+                bookingEmail: bookingPerson.email.trim().toLowerCase(),
+
+                eventType: firstEvent.type,
+                date: firstEvent.date,
+                location: eventLocation.trim(),
+                service: allServices.join(", "),
+                message:
+                    typeof message === "string" ? message.trim() : "",
+
+                guardian: {
+                    isSelf: Boolean(guardian.isSelf),
+                    name: guardian.name.trim(),
+                    phone: guardian.phone.trim(),
+                    email:
+                        typeof guardian.email === "string"
+                            ? guardian.email.trim().toLowerCase()
+                            : ""
+                },
+
+                eventSide,
+                eventLocation: eventLocation.trim(),
+                events,
+
+                signature,
+                signatureMode,
+                signatureConsent: true,
+                signatureConsentAt: new Date()
+            });
+
+            await newBooking.save();
+            emailVerificationTokens.delete(token);
+
+            console.log(
+                "Admin booking saved:",
+                newBooking._id
+            );
+
+            console.log(
+                "Admin booking signature saved:",
+                Boolean(newBooking.signature)
+            );
+
+            // Send the existing business notification email
+            sendBookingEmail(newBooking).catch(error => {
+                console.error(
+                    "Admin booking email failed:",
+                    error.message
+                );
+            });
+
+            return res.status(201).json({
+                success: true,
+                message: "Booking saved successfully!",
+                bookingId: newBooking._id
+            });
+
+        } catch (error) {
+            if (error.code === 11000) {
+                return res.status(409).json({
+                    success: false,
+                    message: "This booking request has already been received."
+                });
+            }
+
+            console.error("Admin booking save failed:");
+            console.error(error.message);
+
+            return res.status(500).json({
+                success: false,
+                message: "Booking save failed."
+            });
+        }
+    }
+);
+
 
 
 // ===============================
