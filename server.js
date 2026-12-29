@@ -3,6 +3,7 @@ const cors = require("cors");
 const mongoose = require("mongoose");
 const { Resend } = require("resend");
 const Booking = require("./models/Booking");
+const EmailOtp = require("./models/EmailOtp");
 require("dotenv").config();
 
 const app = express();
@@ -51,18 +52,15 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 // EMAIL OTP VERIFICATION
 // ===============================
 
+
 const crypto = require("crypto");
 
-const emailOtpStore = new Map();
-const emailOtpSendLimits = new Map();
-const emailVerificationTokens = new Map();
-
-const OTP_EXPIRY_MS = 10 * 60 * 1000;       // 10 minutes
-const OTP_RESEND_WAIT_MS = 60 * 1000;       // 60 seconds
-const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;  // 15 minutes
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_WAIT_MS = 60 * 1000;
+const OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
 const OTP_MAX_SENDS = 5;
 const OTP_MAX_ATTEMPTS = 5;
-const VERIFICATION_TOKEN_MS = 15 * 60 * 1000; // 15 minutes
+const VERIFICATION_TOKEN_MS = 15 * 60 * 1000;
 
 function normalizeEmail(email) {
     return typeof email === "string"
@@ -76,6 +74,26 @@ function hashOtp(email, otp) {
         .update(`${email}:${otp}`)
         .digest("hex");
 }
+
+function hashVerificationToken(token) {
+    return crypto
+        .createHash("sha256")
+        .update(token)
+        .digest("hex");
+}
+async function findEmailVerification(token, email) {
+    if (!token) {
+        return null;
+    }
+
+    return await EmailOtp.findOne({
+        key: `verification:${hashVerificationToken(token)}`,
+        type: "verification",
+        email: normalizeEmail(email),
+        expiresAt: { $gt: new Date() }
+    });
+}
+
 
 // SEND OTP
 app.post("/api/email-otp/send", async (req, res) => {
@@ -93,14 +111,35 @@ app.post("/api/email-otp/send", async (req, res) => {
         }
 
         const now = Date.now();
-        let limit = emailOtpSendLimits.get(email);
+        const sendLimitKey = `sendLimit:${email}`;
 
-        if (!limit || now - limit.windowStartedAt >= OTP_SEND_WINDOW_MS) {
-            limit = {
-                windowStartedAt: now,
-                sendCount: 0,
-                lastSentAt: 0
-            };
+        let limit = await EmailOtp.findOne({
+            key: sendLimitKey,
+            type: "sendLimit"
+        });
+
+        if (
+            !limit ||
+            now - new Date(limit.windowStartedAt).getTime() >= OTP_SEND_WINDOW_MS
+        ) {
+            if (!limit) {
+                limit = new EmailOtp({
+                    key: sendLimitKey,
+                    type: "sendLimit",
+                    email,
+                    otpHash: null,
+                    attempts: 0,
+                    sendCount: 0,
+                    windowStartedAt: new Date(now),
+                    lastSentAt: new Date(0),
+                    expiresAt: new Date(now + OTP_SEND_WINDOW_MS)
+                });
+            } else {
+                limit.sendCount = 0;
+                limit.windowStartedAt = new Date(now);
+                limit.lastSentAt = new Date(0);
+                limit.expiresAt = new Date(now + OTP_SEND_WINDOW_MS);
+            }
         }
 
         if (limit.sendCount >= OTP_MAX_SENDS) {
@@ -110,56 +149,93 @@ app.post("/api/email-otp/send", async (req, res) => {
             });
         }
 
-        if (now - limit.lastSentAt < OTP_RESEND_WAIT_MS) {
+        if (
+            now - new Date(limit.lastSentAt).getTime() <
+            OTP_RESEND_WAIT_MS
+        ) {
             return res.status(429).json({
                 success: false,
                 message: "Please wait 60 seconds before requesting another OTP."
             });
         }
 
+        const previousSendCount = limit.sendCount;
+        const previousLastSentAt = limit.lastSentAt;
+
         limit.sendCount++;
-        limit.lastSentAt = now;
-        emailOtpSendLimits.set(email, limit);
+        limit.lastSentAt = new Date(now);
+        limit.expiresAt = new Date(
+            new Date(limit.windowStartedAt).getTime() + OTP_SEND_WINDOW_MS
+        );
+
+        await limit.save();
 
         const otp = String(crypto.randomInt(100000, 1000000));
 
-        const result = await resend.emails.send({
-            from: "Preeti Studio <booking@preetistudio.online>",
-            to: email,
-            subject: "Your Preeti Studio Email Verification OTP",
-            text:
-                `Your Preeti Studio verification OTP is ${otp}.\n\n` +
-                "This OTP expires in 10 minutes. Do not share it with anyone.",
-            html: `
-                <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:24px;color:#222">
-                    <h2 style="color:#b68a32">Preeti Studio</h2>
-                    <p>Use the following OTP to verify your email address:</p>
-                    <div style="font-size:32px;font-weight:bold;letter-spacing:8px;padding:16px;background:#f7f3e9;text-align:center">
-                        ${otp}
-                    </div>
-                    <p>This OTP expires in <strong>10 minutes</strong>.</p>
-                    <p>If you did not request this code, you can ignore this email.</p>
+        let result;
+
+        try {
+            result = await resend.emails.send({
+                from: "Preeti Studio <booking@preetistudio.online>",
+                to: email,
+                subject: "Your Preeti Studio Email Verification OTP",
+                text:
+                    `Your Preeti Studio verification OTP is ${otp}.\n\n` +
+                    "This OTP expires in 10 minutes. Do not share it with anyone.",
+                html: `
+            <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:24px;color:#222">
+                <h2 style="color:#b68a32">Preeti Studio</h2>
+                <p>Use the following OTP to verify your email address:</p>
+                <div style="font-size:32px;font-weight:bold;letter-spacing:8px;padding:16px;background:#f7f3e9;text-align:center">
+                    ${otp}
                 </div>
-            `
-        });
+                <p>This OTP expires in <strong>10 minutes</strong>.</p>
+                <p>If you did not request this code, you can ignore this email.</p>
+            </div>
+        `
+            });
 
-        if (result?.error) {
-            throw new Error(result.error.message || "Email delivery failed.");
-        }
-
-        // Store the OTP only after Resend accepts the email.
-        emailOtpStore.set(email, {
-            otpHash: hashOtp(email, otp),
-            expiresAt: Date.now() + OTP_EXPIRY_MS,
-            attempts: 0
-        });
-
-        // A new OTP invalidates any older verification token for this email.
-        for (const [token, data] of emailVerificationTokens) {
-            if (data.email === email) {
-                emailVerificationTokens.delete(token);
+            if (result?.error) {
+                throw new Error(result.error.message || "Email delivery failed.");
             }
+
+        } catch (emailError) {
+
+            limit.sendCount = previousSendCount;
+            limit.lastSentAt = previousLastSentAt;
+
+            await limit.save();
+
+            throw emailError;
         }
+
+        let savedOtp = await EmailOtp.findOne({
+            key: `otp:${email}`,
+            type: "otp"
+        });
+
+        if (!savedOtp) {
+            savedOtp = new EmailOtp({
+                key: `otp:${email}`,
+                type: "otp",
+                email
+            });
+        }
+
+        savedOtp.otpHash = hashOtp(email, otp);
+        savedOtp.attempts = 0;
+        savedOtp.sendCount = limit.sendCount;
+        savedOtp.windowStartedAt = limit.windowStartedAt;
+        savedOtp.lastSentAt = new Date(now);
+        savedOtp.expiresAt = new Date(now + OTP_EXPIRY_MS);
+
+        await savedOtp.save();
+
+        // A new OTP invalidates older verification tokens.
+        await EmailOtp.deleteMany({
+            type: "verification",
+            email
+        });
 
         return res.json({
             success: true,
@@ -178,102 +254,108 @@ app.post("/api/email-otp/send", async (req, res) => {
 
 
 // VERIFY OTP
-app.post("/api/email-otp/verify", (req, res) => {
-    const email = normalizeEmail(req.body.email);
-    const otp = typeof req.body.otp === "string"
-        ? req.body.otp.trim()
-        : "";
+app.post("/api/email-otp/verify", async (req, res) => {
+    try {
+        const email = normalizeEmail(req.body.email);
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-        !/^\d{6}$/.test(otp)) {
-        return res.status(400).json({
-            success: false,
-            message: "Enter a valid email address and 6-digit OTP."
+        const otp = typeof req.body.otp === "string"
+            ? req.body.otp.trim()
+            : "";
+
+        if (
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !/^\d{6}$/.test(otp)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Enter a valid email address and 6-digit OTP."
+            });
+        }
+
+        const savedOtp = await EmailOtp.findOne({
+            key: `otp:${email}`,
+            type: "otp"
         });
-    }
 
-    const savedOtp = emailOtpStore.get(email);
+        if (!savedOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "OTP not found or already used. Please request a new OTP."
+            });
+        }
 
-    if (!savedOtp) {
-        return res.status(400).json({
-            success: false,
-            message: "OTP not found or already used. Please request a new OTP."
-        });
-    }
+        if (Date.now() > new Date(savedOtp.expiresAt).getTime()) {
+            await EmailOtp.deleteOne({ _id: savedOtp._id });
 
-    if (Date.now() > savedOtp.expiresAt) {
-        emailOtpStore.delete(email);
-
-        return res.status(400).json({
-            success: false,
-            message: "OTP expired. Please request a new one."
-        });
-    }
-
-    if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
-        emailOtpStore.delete(email);
-
-        return res.status(429).json({
-            success: false,
-            message: "Too many incorrect attempts. Please request a new OTP."
-        });
-    }
-
-    if (hashOtp(email, otp) !== savedOtp.otpHash) {
-        savedOtp.attempts++;
+            return res.status(400).json({
+                success: false,
+                message: "OTP expired. Please request a new one."
+            });
+        }
 
         if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
-            emailOtpStore.delete(email);
+            await EmailOtp.deleteOne({ _id: savedOtp._id });
+
+            return res.status(429).json({
+                success: false,
+                message: "Too many incorrect attempts. Please request a new OTP."
+            });
         }
 
-        return res.status(400).json({
+        if (hashOtp(email, otp) !== savedOtp.otpHash) {
+            savedOtp.attempts++;
+
+            if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
+                await EmailOtp.deleteOne({ _id: savedOtp._id });
+
+                return res.status(429).json({
+                    success: false,
+                    message: "Too many incorrect attempts. Please request a new OTP."
+                });
+            }
+
+            await savedOtp.save();
+
+            return res.status(400).json({
+                success: false,
+                message: `Incorrect OTP. ${OTP_MAX_ATTEMPTS - savedOtp.attempts} attempt(s) remaining.`
+            });
+        }
+
+        // OTP is single-use.
+        await EmailOtp.deleteOne({ _id: savedOtp._id });
+
+        const verificationToken = crypto.randomBytes(32).toString("hex");
+        const now = Date.now();
+
+        await EmailOtp.create({
+            key: `verification:${hashVerificationToken(verificationToken)}`,
+            type: "verification",
+            email,
+            otpHash: hashVerificationToken(verificationToken),
+            attempts: 0,
+            sendCount: 0,
+            windowStartedAt: new Date(now),
+            lastSentAt: new Date(now),
+            expiresAt: new Date(now + VERIFICATION_TOKEN_MS)
+        });
+
+        return res.json({
+            success: true,
+            message: "Email verified successfully.",
+            verificationToken
+        });
+
+    } catch (error) {
+        console.error("Email OTP verification failed:", error.message);
+
+        return res.status(500).json({
             success: false,
-            message: savedOtp.attempts >= OTP_MAX_ATTEMPTS
-                ? "Too many incorrect attempts. Please request a new OTP."
-                : `Incorrect OTP. ${OTP_MAX_ATTEMPTS - savedOtp.attempts} attempt(s) remaining.`
+            message: "Could not verify OTP. Please try again."
         });
     }
-
-    // OTP is single-use.
-    emailOtpStore.delete(email);
-
-    const verificationToken = crypto.randomBytes(32).toString("hex");
-
-    emailVerificationTokens.set(verificationToken, {
-        email,
-        expiresAt: Date.now() + VERIFICATION_TOKEN_MS
-    });
-
-    return res.json({
-        success: true,
-        message: "Email verified successfully.",
-        verificationToken
-    });
 });
 
-
-// Periodically remove expired OTPs and tokens from memory.
-setInterval(() => {
-    const now = Date.now();
-
-    for (const [email, data] of emailOtpStore) {
-        if (now > data.expiresAt) {
-            emailOtpStore.delete(email);
-        }
-    }
-
-    for (const [token, data] of emailVerificationTokens) {
-        if (now > data.expiresAt) {
-            emailVerificationTokens.delete(token);
-        }
-    }
-
-    for (const [email, data] of emailOtpSendLimits) {
-        if (now - data.windowStartedAt >= OTP_SEND_WINDOW_MS) {
-            emailOtpSendLimits.delete(email);
-        }
-    }
-}, 60 * 1000).unref();
 // ===============================
 // EMAIL OTP VERIFICATION end
 // ===============================
@@ -386,18 +468,18 @@ Wedding Photography & Videography
 app.post("/api/bookings", async (req, res) => {
     try {
         const {
-    requestId,
-    bookingPerson,
-    guardian,
-    eventSide,
-    eventLocation,
-    events,
-    message,
-    signature,
-    signatureMode,
-    signatureConsent,
-    emailVerificationToken
-} = req.body;
+            requestId,
+            bookingPerson,
+            guardian,
+            eventSide,
+            eventLocation,
+            events,
+            message,
+            signature,
+            signatureMode,
+            signatureConsent,
+            emailVerificationToken
+        } = req.body;
 
         if (!requestId) {
             return res.status(400).json({
@@ -405,7 +487,7 @@ app.post("/api/bookings", async (req, res) => {
                 message: "Request ID required."
             });
         }
-        
+
         // ===============================
         // Email Verification Validation
         // ===============================
@@ -415,14 +497,12 @@ app.post("/api/bookings", async (req, res) => {
             ? emailVerificationToken
             : "";
 
-        const verification = emailVerificationTokens.get(token);
+        const verification = await findEmailVerification(
+            token,
+            verifiedEmail
+        );
 
-        if (
-            !token ||
-            !verification ||
-            verification.email !== verifiedEmail ||
-            Date.now() > verification.expiresAt
-        ) {
+        if (!verification) {
             return res.status(403).json({
                 success: false,
                 message: "Please verify your email before submitting the booking."
@@ -447,47 +527,47 @@ app.post("/api/bookings", async (req, res) => {
             });
         }
         // ===============================
-// Signature Validation start
-// ===============================
+        // Signature Validation start
+        // ===============================
 
-const signaturePrefix = "data:image/png;base64,";
+        const signaturePrefix = "data:image/png;base64,";
 
-if (
-    typeof signature !== "string" ||
-    !signature.startsWith(signaturePrefix) ||
-    signature.length > 1_400_000 ||
-    !["draw", "upload"].includes(signatureMode) ||
-    signatureConsent !== true
-) {
-    return res.status(400).json({
-        success: false,
-        message: "A valid signature and consent are required."
-    });
-}
+        if (
+            typeof signature !== "string" ||
+            !signature.startsWith(signaturePrefix) ||
+            signature.length > 1_400_000 ||
+            !["draw", "upload"].includes(signatureMode) ||
+            signatureConsent !== true
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid signature and consent are required."
+            });
+        }
 
-const signatureBuffer = Buffer.from(
-    signature.slice(signaturePrefix.length),
-    "base64"
-);
+        const signatureBuffer = Buffer.from(
+            signature.slice(signaturePrefix.length),
+            "base64"
+        );
 
-const pngMagicBytes = Buffer.from([
-    0x89, 0x50, 0x4E, 0x47,
-    0x0D, 0x0A, 0x1A, 0x0A
-]);
+        const pngMagicBytes = Buffer.from([
+            0x89, 0x50, 0x4E, 0x47,
+            0x0D, 0x0A, 0x1A, 0x0A
+        ]);
 
-if (
-    signatureBuffer.length === 0 ||
-    signatureBuffer.length > 1024 * 1024 ||
-    !signatureBuffer.subarray(0, 8).equals(pngMagicBytes)
-) {
-    return res.status(400).json({
-        success: false,
-        message: "Invalid signature image."
-    });
-}
- // ===============================
-// Signature Validation end
-// ===============================
+        if (
+            signatureBuffer.length === 0 ||
+            signatureBuffer.length > 1024 * 1024 ||
+            !signatureBuffer.subarray(0, 8).equals(pngMagicBytes)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid signature image."
+            });
+        }
+        // ===============================
+        // Signature Validation end
+        // ===============================
 
 
         if (!["Bride (Girls)", "Groom (Boys)"].includes(eventSide)) {
@@ -547,10 +627,10 @@ if (
         const allServices = [
             ...new Set(events.flatMap(event => event.services))
         ];
-console.log("Backend signature received:", !!signature);
-console.log("Backend signature length:", signature?.length || 0);
-console.log("Backend signature mode:", signatureMode);
-console.log("Backend signature consent:", signatureConsent);
+        console.log("Backend signature received:", !!signature);
+        console.log("Backend signature length:", signature?.length || 0);
+        console.log("Backend signature mode:", signatureMode);
+        console.log("Backend signature consent:", signatureConsent);
         const newBooking = new Booking({
             requestId,
 
@@ -568,8 +648,8 @@ console.log("Backend signature consent:", signatureConsent);
             signatureConsent: true,
             signatureConsentAt: new Date(),
 
-// New booking fields
-bookingEmail: bookingPerson.email.trim(),
+            // New booking fields
+            bookingEmail: bookingPerson.email.trim(),
             guardian: {
                 isSelf: Boolean(guardian.isSelf),
                 name: guardian.name.trim(),
@@ -581,17 +661,46 @@ bookingEmail: bookingPerson.email.trim(),
             events
         });
 
-       
-        await newBooking.save();
 
-        // Email verification token ko dobara use hone se roko
-        emailVerificationTokens.delete(token);
+        const session = await mongoose.startSession();
+
+        let tokenConsumed;
+
+        try {
+            tokenConsumed = await session.withTransaction(async () => {
+
+                const consumedVerification = await EmailOtp.findOneAndDelete({
+                    _id: verification._id,
+                    type: "verification",
+                    email: verifiedEmail,
+                    expiresAt: { $gt: new Date() }
+                }, { session });
+
+                if (!consumedVerification) {
+                    return false;
+                }
+
+                await newBooking.save({ session });
+
+                return true;
+            });
+
+        } finally {
+            await session.endSession();
+        }
+
+        if (!tokenConsumed) {
+            return res.status(403).json({
+                success: false,
+                message: "Email verification expired or already used. Please verify your email again."
+            });
+        }
 
         console.log("Saved booking ID:", newBooking._id);
 
-console.log("Saved signature exists:", !!newBooking.signature);
-console.log("Saved signature length:", newBooking.signature?.length || 0);
-console.log("Saved signature mode:", newBooking.signatureMode);
+        console.log("Saved signature exists:", !!newBooking.signature);
+        console.log("Saved signature length:", newBooking.signature?.length || 0);
+        console.log("Saved signature mode:", newBooking.signatureMode);
 
         console.log("New booking saved to MongoDB!");
 
@@ -663,53 +772,51 @@ function adminAuth(req, res, next) {
 
 }
 
- // ===============================
+// ===============================
 // Admin Add Booking API
 // ===============================
 
 app.post(
-"/api/admin/bookings",
+    "/api/admin/bookings",
     adminAuth,
     async (req, res) => {
         try {
             const {
-    requestId,
-    bookingPerson,
-    guardian,
-    eventSide,
-    eventLocation,
-    events,
-    message,
-    signature,
-    signatureMode,
-    signatureConsent,
-    emailVerificationToken
-} = req.body;
+                requestId,
+                bookingPerson,
+                guardian,
+                eventSide,
+                eventLocation,
+                events,
+                message,
+                signature,
+                signatureMode,
+                signatureConsent,
+                emailVerificationToken
+            } = req.body;
 
-// ===============================
-// Admin Booking Email Verification
-// ===============================
+            // ===============================
+            // Admin Booking Email Verification
+            // ===============================
 
-const verifiedEmail = normalizeEmail(bookingPerson?.email);
+            const verifiedEmail = normalizeEmail(bookingPerson?.email);
 
-const token =
-    typeof emailVerificationToken === "string"
-        ? emailVerificationToken
-        : "";
+            const token =
+                typeof emailVerificationToken === "string"
+                    ? emailVerificationToken
+                    : "";
 
-const verification = emailVerificationTokens.get(token);
+            const verification = await findEmailVerification(
+                token,
+                verifiedEmail
+            );
 
-if (
-    !token ||
-    !verification ||
-    verification.email !== verifiedEmail ||
-    Date.now() > verification.expiresAt
-) {
-    return res.status(403).json({
-        success: false,
-        message: "Please verify the booking person's email before saving."
-    });
-}
+            if (!verification) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Please verify the booking person's email before saving."
+                });
+            }
 
             // Basic booking validation
             if (
@@ -890,8 +997,39 @@ if (
                 signatureConsentAt: new Date()
             });
 
-            await newBooking.save();
-            emailVerificationTokens.delete(token);
+            const session = await mongoose.startSession();
+
+            let tokenConsumed;
+
+            try {
+                tokenConsumed = await session.withTransaction(async () => {
+
+                    const consumedVerification = await EmailOtp.findOneAndDelete({
+                        _id: verification._id,
+                        type: "verification",
+                        email: verifiedEmail,
+                        expiresAt: { $gt: new Date() }
+                    }, { session });
+
+                    if (!consumedVerification) {
+                        return false;
+                    }
+
+                    await newBooking.save({ session });
+
+                    return true;
+                });
+
+            } finally {
+                await session.endSession();
+            }
+
+            if (!tokenConsumed) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Email verification expired or already used. Please verify your email again."
+                });
+            }
 
             console.log(
                 "Admin booking saved:",
@@ -950,11 +1088,11 @@ app.get(
         try {
 
             const bookings =
-    await Booking.find()
-        .select("+signature")
-        .sort({
-            createdAt: -1
-        });
+                await Booking.find()
+                    .select("+signature")
+                    .sort({
+                        createdAt: -1
+                    });
 
             res.json({
 
